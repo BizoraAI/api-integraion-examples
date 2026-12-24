@@ -10,7 +10,12 @@ let pdfLibrary;
 
 async function renderDocument(url, request) {
     // Pin the renderer and worker to the same version. No build step is needed.
-    pdfLibrary ??= import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/6.5.438/pdf.min.mjs');
+    pdfLibrary ??= import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/6.5.438/pdf.min.mjs')
+        .catch(error => {
+            // A temporary CDN failure must allow the next citation click to retry.
+            pdfLibrary = null;
+            throw error;
+        });
     const pdfjs = await pdfLibrary;
     pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/6.5.438/pdf.worker.min.mjs';
     const loadingTask = pdfjs.getDocument({ url });
