@@ -1,167 +1,146 @@
-# Vanilla JS: PDF Page Navigation Example
+# PDF citation highlighting with Vanilla JavaScript
 
-This example demonstrates how to implement page-level PDF navigation using the `page_label` metadata returned by the Bizora Platform API.
+Bizora provides the coordinates. Your frontend draws the highlights on the PDF.
 
-## Overview
+**You do not need to calculate coordinates or call a separate coordinates API.** Make your normal chat-completions request, keep the returned sources, and use the selected source when a user clicks a citation.
 
-This implementation uses a simplified approach to PDF navigation that highlights entire pages rather than specific text regions. This approach is:
+## Try the demo
 
-- **Simpler**: No complex coordinate parsing or normalization
-- **More Reliable**: Works consistently across different PDF viewers and screen sizes
-- **Easier to Maintain**: Fewer edge cases and less code to manage
-- **User-Friendly**: Clear visual indication of which page contains the referenced information
+From this folder, run:
 
-## Core Concepts
-
-### 1. Page Labels
-
-The Bizora API returns a `page_label` in the metadata for each source:
-
-```javascript
-{
-  node_id: "uuid-1234",
-  metadata: {
-    file_path: "document.pdf",
-    page_label: "1",  // The page number containing this information
-    sourceOrigin: "https://..."
-  }
-}
+```sh
+python -m http.server 8000
 ```
 
-Page labels can be:
-- Numeric strings: `"1"`, `"2"`, `"42"`
-- Text labels: `"Page 5"`, `"Introduction"`
+Open http://localhost:8000, ask any question, and click a citation. The demo uses a sample answer and the bundled IRS Notice 2002-74; it makes no live API calls and needs no API key.
 
-### 2. Page-Level Highlighting
+Choose either button:
 
-Instead of highlighting specific text regions with coordinates, we highlight the entire page:
+| Button | Data it uses | What it highlights |
+| --- | --- | --- |
+| **Highlight text** | `source.coordinates` | The cited text or table cells |
+| **Highlight full page** | `source.page_label` or `source.metadata.page_label` | The entire referenced page |
 
-```javascript
-function renderPageHighlight(pageLabel) {
-  const highlightDiv = document.createElement('div');
-  highlightDiv.className = 'page-highlight';
-  highlightDiv.setAttribute('data-page', pageLabel);
-  highlightLayer.appendChild(highlightDiv);
-}
-```
+Try all three citations: the interest-rate paragraph, the permissible-range paragraph, and the rates table. Each includes coordinates for the same one-page PDF. The buttons keep the selected mode when you change citations.
 
-The highlight uses:
-- **15% opacity yellow background** for subtle page indication
-- **3px solid amber border (#FFC107)** for clear visual boundary
-- **Full-page coverage** to indicate the entire page contains relevant information
+Internet access is needed for PDF.js and Lucide icons from CDNs. Use the HTTP server above, rather than opening `index.html` directly. There is no build step.
 
-### 3. Auto-Scroll to Page
+## Connect your application
 
-When a user clicks a citation, the viewer automatically scrolls to the highlighted page using a three-layer approach:
+### 1. Make your normal Bizora request on your backend
 
-```javascript
-function scrollToHighlightedPage() {
-  // Layer 1: Immediate scroll
-  performScroll();
-  
-  // Layer 2: Retry after 150ms (handles rendering delays)
-  setTimeout(performScroll, 150);
-  
-  // Layer 3: Final attempt after 300ms (handles slow loading)
-  setTimeout(performScroll, 300);
-}
-```
-
-This ensures reliable scrolling even with:
-- Slow page rendering
-- Large PDF documents
-- Rapid user navigation
-
-## Files
-
-- **index.html**: The markup structure with a mock PDF page
-- **script.js**: Core logic for page navigation and highlighting
-- **style.css**: Styles for the chat interface and page-level highlights
-
-## How to Run
-
-Simply open `index.html` in any web browser. No build step or server is required.
-
-## Integration with Real PDF Viewers
-
-### Using PDF.js
-
-```javascript
-// When a page is rendered
-pdfViewer.on('pagerendered', (event) => {
-  const pageNumber = event.pageNumber;
-  
-  // Check if this page should be highlighted
-  if (pageNumber === currentHighlightedPage) {
-    renderPageHighlight(pageNumber);
-  }
-});
-
-// Navigate to page
-function navigateToPage(pageLabel) {
-  const pageNumber = parseInt(pageLabel);
-  pdfViewer.currentPageNumber = pageNumber;
-}
-```
-
-### Using React-PDF
-
-```jsx
-<Document file={pdfUrl}>
-  {Array.from(new Array(numPages), (el, index) => (
-    <Page
-      key={`page_${index + 1}`}
-      pageNumber={index + 1}
-      renderAnnotationLayer={false}
-      renderTextLayer={false}
-    >
-      {/* Render highlight if this is the target page */}
-      {highlightedPage === index + 1 && (
-        <div className="page-highlight" />
-      )}
-    </Page>
-  ))}
-</Document>
-```
-
-## API Response Structure
-
-The Bizora API returns sources with this structure:
+Call `POST /chat/completions` with your API key on your server:
 
 ```json
 {
-  "node_id": "uuid-1234",
-  "text": "The relevant text content...",
-  "metadata": {
-    "file_path": "taxes/federal/IRC/section_179.pdf",
-    "page_label": "1",
-    "sourceOrigin": "https://...",
-    "year": 2025
-  }
+  "model": "bizora-1.0",
+  "messages": [{ "role": "human", "content": "Your research question" }],
+  "stream": false
 }
 ```
 
-The `page_label` field is generated during the PDF indexing process and represents the page number where the content was extracted.
+No coordinate-specific request flag is needed. The response includes the answer in `choices[0].message.content` and sources in `messages` entries whose `type` is `source_message`. Source objects carry `coordinate_format` and `coordinates` when provided for that citation. Forward these fields to your frontend unchanged.
 
-## Troubleshooting
+For this example, expose your own `/api/research` route. It accepts `{ "question": "..." }` and returns the complete Bizora JSON response unchanged. This is your application's route, not a Bizora endpoint. The [documentation guide](https://docs.dev.api-bizora.ai/chat-completions/coordinates-and-origins#backend-request) includes a complete Node.js server example.
 
-### Highlight not appearing
-- Check that `page_label` exists in metadata
-- Verify the highlight layer has correct z-index
-- Ensure the PDF page container has `position: relative`
+### 2. Read the answer and sources in your frontend
 
-### Scroll not working
-- Confirm the PDF wrapper is scrollable
-- Check that highlight element is rendered before scrolling
-- Verify scroll container dimensions are calculated correctly
+Save this as `research.js` in your application:
 
-### Multiple highlights showing
-- Clear previous highlights before rendering new ones
-- Use `highlightLayer.innerHTML = ''` to reset
+```js
+// /api/research is YOUR backend route, implemented in the server example.
+export async function askBizora(question) {
+    const response = await fetch('/api/research', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question })
+    });
+    if (!response.ok) throw new Error(`Research request failed (${response.status})`);
+    const completion = await response.json();
+    const byId = new Map();
+    for (const message of completion.messages ?? []) {
+        if (message.type !== 'source_message' || !Array.isArray(message.content)) continue;
+        for (const source of message.content) {
+            if (typeof source?.node_id === 'string') byId.set(source.node_id, source);
+        }
+    }
+    return {
+        answer: completion.choices?.[0]?.message?.content ?? '',
+        sources: [...byId.values()]
+    };
+}
+```
 
-## Learn More
+This uses a non-streaming response to keep the example short. For streaming, collect sources from each parsed chunk's `custom_data` when its type is `source_message`; the source items are in `custom_data.content`. Collect all batches and retain the complete `node_id`.
 
-- [Bizora API Documentation](https://docs.bizora.ai)
-- [Page Labels and Source Origin Guide](https://docs.bizora.ai/chat-completions/page-labels-and-origins)
-- [PDF.js Documentation](https://mozilla.github.io/pdf.js/)
-- [React-PDF Documentation](https://github.com/wojtekmaj/react-pdf)
+### 3. Pass the clicked citation's source to the viewer
+
+Copy the demo's HTML, CSS, `viewer.js`, and `highlights.js` into your application. These files provide the page containers and rendering logic. In your client module, use:
+
+```js
+import { askBizora } from './research.js';
+import { showSource } from './viewer.js';
+
+// Run after the demo's HTML is present. Display answer in your chat UI.
+const { answer, sources } = await askBizora('Your research question');
+
+async function openCitation(nodeId, mode) {
+    // Keep the complete ID, including suffixes such as .h1.
+    const source = sources.find(item => item.node_id === nodeId);
+    if (!source) return;
+    document.querySelector('.main-content').classList.add('open');
+    document.querySelector('.app-container').classList.add('has-pdf');
+    await showSource(source, mode);
+}
+
+// From your citation click handler, pass that citation's node_id:
+// await openCitation(clickedNodeId, 'coordinates'); // Highlight text
+// await openCitation(clickedNodeId, 'page');        // Highlight full page
+```
+
+`script.js` demonstrates the citation click handlers and the two buttons. Replace its mock answer and source lookup with your real response; keep one set of handlers for your UI.
+
+The frontend only needs to load the PDF and draw the returned rectangles. It does not extract PDF text to find the citation or regenerate the coordinates.
+
+## Which fields does the viewer need?
+
+| Field | Purpose |
+| --- | --- |
+| `node_id` | Match the clicked citation to its exact source |
+| `s3_file_path` | Load the exact PDF the coordinates belong to |
+| `coordinate_format` | `display-top-left-points` for this viewer |
+| `coordinates` | Page locations, dimensions, and rectangles for text highlighting |
+| `page_label` / `metadata.page_label` | Page number for full-page highlighting |
+| `metadata.sourceOrigin` | Optional separate link to the original publisher |
+
+Each rectangle is `[left, top, right, bottom]` in PDF points measured from the displayed page's top-left. `highlights.js` draws all rectangles and scales them with the PDF, including citations spanning several pages. No extra rotation or Y-axis flip is needed.
+
+Use `s3_file_path` for the PDF, not `metadata.file_path` (a storage key) or `sourceOrigin` (which may be a webpage). If browser access to the PDF is blocked, serve the exact PDF through your backend and pass your URL to the viewer:
+
+```js
+// pdfUrl is your backend-provided URL for this selected source's exact PDF.
+await showSource({ ...selectedSource, s3_file_path: pdfUrl }, 'coordinates');
+```
+
+Allow your backend PDF route to fetch only approved source documents. The demo supplies the viewer, not a production PDF proxy. Keep API keys on your backend.
+
+## Using MCP instead of the chat API
+
+Set this field mask on your MCP connection using the `X-Response-Format` header or the URL's `response_format` parameter:
+
+```text
+answer,sources.node_id,sources.text,sources.s3_file_path,sources.page_label,sources.metadata,sources.coordinate_format,sources.coordinates
+```
+
+With this mask, the MCP tool's text result is JSON containing `answer` and a flat `sources` array. Parse that JSON in your MCP integration and forward those sources to the same viewer. The default `minimal` MCP format contains source IDs and PDF URLs, so request the additional fields above for highlighting. This selector is MCP connection configuration, not a chat-completions request parameter.
+
+## Files to look at
+
+- `script.js`: mock chat, citation clicks, and the two highlight buttons.
+- `sources.js`: sample source objects with matching coordinates.
+- `viewer.js`: PDF rendering and page navigation.
+- `highlights.js`: the two overlay functions and coordinate validation.
+- `index.html` / `style.css`: viewer markup and styling.
+- `n-02-74.pdf`: the original, unchanged sample PDF (a historical 2002 notice).
+
+The two modes stay independent. If the selected mode has invalid or missing location data, the viewer shows a message without changing modes. This small demo renders every page; render visible pages on demand for large documents. Its canvas-only viewer exposes cited text in source cards; add a PDF text layer if your application needs full-document selection or screen-reader reading.
